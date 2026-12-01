@@ -80,20 +80,20 @@ static const int WIFI_N = (int)(sizeof(WIFI_LIST) / sizeof(WIFI_LIST[0]));
 /* ============================ 2. 全局对象 ============================ */
 
 /* 配色：深空蓝 HUD 风（按 284x76 设计稿取的 RGB565） */
-static const uint16_t CLR_BG    = 0xFFFF;   // 白底
-static const uint16_t CLR_PANEL = 0xFFFF;   // 白底顶栏
+static const uint16_t CLR_BG    = 0xFEA0;   // #FFD400 黄底
+static const uint16_t CLR_PANEL = 0xFEA0;   // 黄底顶栏
 static const uint16_t CLR_FG    = 0x0000;   // 黑字
-static const uint16_t CLR_DIM   = 0x6B4D;   // #6B6B6B 灰
-static const uint16_t CLR_LBL   = 0x4A49;   // #4A4A4A 深灰标签
-static const uint16_t CLR_LINE  = 0xCE59;   // #C8C8C8 分隔线
+static const uint16_t CLR_DIM   = 0x52AA;   // #555555 深灰
+static const uint16_t CLR_LBL   = 0x39C7;   // #3A3A3A 更深
+static const uint16_t CLR_LINE  = 0xCD40;   // #C8A800 分隔线
 static const uint16_t CLR_ACC   = 0x1B9D;   // #1A73E8 蓝
-static const uint16_t CLR_GREEN = 0x150A;   // #12A150 绿
+static const uint16_t CLR_GREEN = 0x0BC5;   // #0A7A2E 绿
 static const uint16_t CLR_CYAN  = 0x0BF4;   // #0B7FA6 青
 static const uint16_t CLR_GLOW  = 0x2B5F;   // #2E6BFF 蓝
-static const uint16_t CLR_WARN  = 0xC201;   // #C2410C 橙
-static const uint16_t CLR_DIM2  = 0x8410;   // #808080 更淡的灰
-static const uint16_t CLR_HAIR  = 0xDEDC;   // #D8DCE2 细分隔线
-static const uint16_t CLR_BARBG = 0xEF5D;   // #E8EAEE 音量条底槽
+static const uint16_t CLR_WARN  = 0xB291;   // #B45309 橙
+static const uint16_t CLR_DIM2  = 0x7BCF;   // #7A7A7A 浅灰
+static const uint16_t CLR_HAIR  = 0xCD04;   // #C9A227 细分隔线
+static const uint16_t CLR_BARBG = 0xEE00;   // #E8C000 音量条底槽
 
 /* ---- TFT 驱动 ---- */
 class LGFX : public lgfx::LGFX_Device {
@@ -614,26 +614,46 @@ static void renderTFT() {
 
   /* ---------- 主页：日期/星期/时间/信号/开发者 + 分组入口 ---------- */
   if (g_mode == MODE_HOME) {
-    int rssi = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : -99;
+    bool online = (WiFi.status() == WL_CONNECTED);
+    int rssi = online ? WiFi.RSSI() : -99;
     snprintf(db, sizeof(db), "%ddB", rssi);
     fmtClock(clk, sizeof(clk));
     fmtDate(date, sizeof(date));
 
-    /* 顶层：开发者（左）/ 时间（中，16px）/ 信号（右） */
-    txt(g, 5, 4, "开发者：杨东风", 10, CLR_DIM2);
+    /* 顶层左：时间 16px */
+    txt(g, 5, 0, clk, 16, CLR_FG, CLR_BG, false, true);
 
-    int cw = wTxt(g, clk, 16, false, true);
-    txt(g, (TFT_W - cw) / 2, 0, clk, 16, CLR_FG, CLR_BG, false, true);
+    /* 顶层右：信号格 + dB + 开发者（从右往左排） */
+    int devW = wTxt(g, "开发者：杨东风", 10, false);
+    int dbW  = wTxt(g, db, 10, false);
+    int devX = TFT_W - 4 - devW;
+    int dbX  = devX - 5 - dbW;
+    int icX  = dbX - 4 - 11;
 
-    txt(g, TFT_W - 4 - wTxt(g, db, 10, false), 4, db, 10, CLR_DIM);
+    txt(g, devX, 4, "开发者：杨东风", 10, CLR_DIM2);
+    txt(g, dbX, 4, db, 10, CLR_DIM);
 
-    /* 第二行：阳历 + 星期 + 农历 + 当日节气 */
+    int bars = !online ? 0 : (rssi >= -60 ? 4 : rssi >= -70 ? 3 : rssi >= -80 ? 2 : 1);
+    for (int i = 0; i < 4; ++i) {
+      int h = 3 + i * 2;
+      g->fillRect(icX + i * 3, 14 - h, 2, h, (i < bars) ? CLR_FG : CLR_HAIR);
+    }
+
+    /* 第二行：左=阳历+星期，右=节气；无节气时农历靠右，两端铺满 */
     char lunar[32];
     fmtLunar(lunar, sizeof(lunar));
     const char* term = solarTermToday();
-    snprintf(buf, sizeof(buf), "%s %s %s%s%s", date, fmtWeek(), lunar,
-             term[0] ? " " : "", term);
-    txt(g, 5, 24, buf, 10, CLR_DIM);
+
+    snprintf(buf, sizeof(buf), "%s %s", date, fmtWeek());
+    txt(g, 4, 24, buf, 10, CLR_DIM);
+
+    int lw = wTxt(g, lunar, 10, false);
+    if (term[0]) {
+      txt(g, (TFT_W - lw) / 2, 24, lunar, 10, CLR_DIM);
+      txt(g, TFT_W - 4 - wTxt(g, term, 10, false), 24, term, 10, CLR_FG);
+    } else {
+      txt(g, TFT_W - 4 - lw, 24, lunar, 10, CLR_DIM);
+    }
 
     g->drawFastHLine(0, HOME_SPLIT_Y, TFT_W, CLR_HAIR);
 
