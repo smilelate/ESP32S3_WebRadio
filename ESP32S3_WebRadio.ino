@@ -56,8 +56,8 @@ static const int WIFI_N = (int)(sizeof(WIFI_LIST) / sizeof(WIFI_LIST[0]));
 #define TFT_DC     13
 #define TFT_RST    -1   /* -1 = 不用 GPIO 复位；屏幕 RES 直接接板子 RST(EN) 脚 */
 #define TFT_BL     15
-/* 背光亮度 0-255；黄底偏刺眼，默认压到 140（约 55%） */
-#define TFT_BL_LEVEL 140
+/* 背光亮度 0-255；黄底偏刺眼，默认 204（约 80%） */
+#define TFT_BL_LEVEL 204
 /* 2.25" 76x284 长条屏：驱动芯片内部是 240x320 的显存，
    实际画面只占其中一个窗口，必须给出偏移量，否则就是满屏噪点。
    偏移 82/18 是这块 76x284 屏的标准值。 */
@@ -622,8 +622,8 @@ static void renderTFT() {
     fmtClock(clk, sizeof(clk));
     fmtDate(date, sizeof(date));
 
-    /* 顶层左：时间 16px */
-    txt(g, 5, 0, clk, 16, CLR_FG, CLR_BG, false, true);
+    /* 顶层左：时间 14px（字库落到 12px 档） */
+    txt(g, 5, 2, clk, 14, CLR_FG, CLR_BG, false, true);
 
     /* 顶层右：信号格 + dB + 开发者（从右往左排） */
     int devW = wTxt(g, "开发者：杨东风", 10, false);
