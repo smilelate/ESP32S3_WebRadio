@@ -80,20 +80,20 @@ static const int WIFI_N = (int)(sizeof(WIFI_LIST) / sizeof(WIFI_LIST[0]));
 /* ============================ 2. 全局对象 ============================ */
 
 /* 配色：深空蓝 HUD 风（按 284x76 设计稿取的 RGB565） */
-static const uint16_t CLR_BG    = 0x0043;   // #060B1B 深空蓝底
-static const uint16_t CLR_PANEL = 0x0884;   // #0A1122 顶栏
-static const uint16_t CLR_FG    = 0xFFFF;   // 白
-static const uint16_t CLR_DIM   = 0x7C35;   // #7C86A8 灰蓝
-static const uint16_t CLR_LBL   = 0x9D39;   // #9AA7C9 标签（比 DIM 亮，远看更清楚）
-static const uint16_t CLR_LINE  = 0x194A;   // #1B2A55 分隔线
-static const uint16_t CLR_ACC   = 0x8BFF;   // #8B7CFF 紫
-static const uint16_t CLR_GREEN = 0x3F8F;   // #3EF07A 绿
-static const uint16_t CLR_CYAN  = 0x4E9F;   // #4FD1FF 青
-static const uint16_t CLR_GLOW  = 0x2B5F;   // #2E6BFF 蓝光
-static const uint16_t CLR_WARN  = 0xFD20;   // #FFA000 橙
-static const uint16_t CLR_DIM2  = 0x5B0D;   // #5A606A 更暗的灰
-static const uint16_t CLR_HAIR  = 0x2967;   // #2A2F38 细分隔线
-static const uint16_t CLR_BARBG = 0x2125;   // #20242B 音量条底槽
+static const uint16_t CLR_BG    = 0xFFFF;   // 白底
+static const uint16_t CLR_PANEL = 0xFFFF;   // 白底顶栏
+static const uint16_t CLR_FG    = 0x0000;   // 黑字
+static const uint16_t CLR_DIM   = 0x6B4D;   // #6B6B6B 灰
+static const uint16_t CLR_LBL   = 0x4A49;   // #4A4A4A 深灰标签
+static const uint16_t CLR_LINE  = 0xCE59;   // #C8C8C8 分隔线
+static const uint16_t CLR_ACC   = 0x1B9D;   // #1A73E8 蓝
+static const uint16_t CLR_GREEN = 0x150A;   // #12A150 绿
+static const uint16_t CLR_CYAN  = 0x0BF4;   // #0B7FA6 青
+static const uint16_t CLR_GLOW  = 0x2B5F;   // #2E6BFF 蓝
+static const uint16_t CLR_WARN  = 0xC201;   // #C2410C 橙
+static const uint16_t CLR_DIM2  = 0x8410;   // #808080 更淡的灰
+static const uint16_t CLR_HAIR  = 0xDEDC;   // #D8DCE2 细分隔线
+static const uint16_t CLR_BARBG = 0xEF5D;   // #E8EAEE 音量条底槽
 
 /* ---- TFT 驱动 ---- */
 class LGFX : public lgfx::LGFX_Device {
@@ -253,8 +253,10 @@ static int      g_vol      = 12;         // 0..21
 static int      g_state    = ST_IDLE;
 #define MODE_NORMAL 0
 #define MODE_SELECT 1
-static int      g_mode     = MODE_NORMAL; // 0=播放卡片 1=选台列表
+#define MODE_HOME   2
+static int      g_mode     = MODE_HOME;   // 2=主页 0=播放卡片 1=选台列表
 static int      g_sel      = 0;           // 列表高亮的台
+static int      g_homeSel  = 0;           // 主页高亮的分组
 static uint32_t g_lastDet  = 0;           // 上一次旋钮跳变时刻（加速用）
 static uint32_t g_playAt   = 0;
 static uint32_t g_uiAt     = 0;
@@ -356,6 +358,33 @@ static bool tradGroup(const char* grp) {
   return strcmp(grp, "港澳台频道") == 0;
 }
 
+/* 自定义电台条数（定义在网页管理部分，这里提前声明） */
+static int userCount();
+
+/* 主页的分组标签：固定 3 个，有自定义台时追加第 4 个。
+ * 字号只取 10 / 16 两档，16 ÷ 10 = 1.6 ≈ φ；上下区按 76 ÷ 1.618 ≈ 47 分割。 */
+#define HOME_SPLIT_Y 47
+static const char* HOME_BASE[3]  = { "国际频道", "国内频道", "港澳台频道" };
+static const char* HOME_SHORT[3] = { "国际", "国内", "港澳台" };
+
+static int homeTabCount() {
+  return (userCount() > 0) ? 4 : 3;
+}
+static const char* homeTabName(int i) {
+  return (i < 3) ? HOME_BASE[i] : "自定义";
+}
+static const char* homeTabShort(int i) {
+  return (i < 3) ? HOME_SHORT[i] : "自定义";
+}
+/* 某个分组里的电台数量 */
+static int groupCount(const char* grp) {
+  int c = 0;
+  for (int i = 0; i < g_n; ++i) {
+    if (strcmp(g_st[i].group, grp) == 0) c++;
+  }
+  return c;
+}
+
 /* 用字库自身的度量精确测宽，避免估算造成裁切/重叠 */
 static int wTxt(lgfx::LovyanGFX* g, const char* s, int px, bool tw,
                 bool bold = false) {
@@ -432,15 +461,211 @@ static void fmtClock(char* out, size_t n) {
   snprintf(out, n, "%02d:%02d", tmv.tm_hour, tmv.tm_min);
 }
 
+/* ---------------- 农历 / 二十四节气 ---------------- */
+
+/* 1900-2099 每年：bit4..bit15 十二个月月长（1=30 天），bit16 闰月月长，低 4 位闰月号 */
+static const uint32_t LUNAR_INFO[200] = {
+  0x04BD8, 0x04AE0, 0x0A570, 0x054D5, 0x0D260, 0x0D950, 0x16554, 0x056A0, 0x09AD0, 0x055D2,  /* 1900 */
+  0x04AE0, 0x0A5B6, 0x0A4D0, 0x0D250, 0x1D255, 0x0B540, 0x0D6A0, 0x0ADA2, 0x095B0, 0x14977,  /* 1910 */
+  0x04970, 0x0A4B0, 0x0B4B5, 0x06A50, 0x06D40, 0x1AB54, 0x02B60, 0x09570, 0x052F2, 0x04970,  /* 1920 */
+  0x06566, 0x0D4A0, 0x0EA50, 0x16A95, 0x05AD0, 0x02B60, 0x186E3, 0x092E0, 0x1C8D7, 0x0C950,  /* 1930 */
+  0x0D4A0, 0x1D8A6, 0x0B550, 0x056A0, 0x1A5B4, 0x025D0, 0x092D0, 0x0D2B2, 0x0A950, 0x0B557,  /* 1940 */
+  0x06CA0, 0x0B550, 0x15355, 0x04DA0, 0x0A5B0, 0x14573, 0x052B0, 0x0A9A8, 0x0E950, 0x06AA0,  /* 1950 */
+  0x0AEA6, 0x0AB50, 0x04B60, 0x0AAE4, 0x0A570, 0x05260, 0x0F263, 0x0D950, 0x05B57, 0x056A0,  /* 1960 */
+  0x096D0, 0x04DD5, 0x04AD0, 0x0A4D0, 0x0D4D4, 0x0D250, 0x0D558, 0x0B540, 0x0B6A0, 0x195A6,  /* 1970 */
+  0x095B0, 0x049B0, 0x0A974, 0x0A4B0, 0x0B27A, 0x06A50, 0x06D40, 0x0AF46, 0x0AB60, 0x09570,  /* 1980 */
+  0x04AF5, 0x04970, 0x064B0, 0x074A3, 0x0EA50, 0x06B58, 0x05AC0, 0x0AB60, 0x096D5, 0x092E0,  /* 1990 */
+  0x0C960, 0x0D954, 0x0D4A0, 0x0DA50, 0x07552, 0x056A0, 0x0ABB7, 0x025D0, 0x092D0, 0x0CAB5,  /* 2000 */
+  0x0A950, 0x0B4A0, 0x0BAA4, 0x0AD50, 0x055D9, 0x04BA0, 0x0A5B0, 0x15176, 0x052B0, 0x0A930,  /* 2010 */
+  0x07954, 0x06AA0, 0x0AD50, 0x05B52, 0x04B60, 0x0A6E6, 0x0A4E0, 0x0D260, 0x0EA65, 0x0D530,  /* 2020 */
+  0x05AA0, 0x076A3, 0x096D0, 0x04AFB, 0x04AD0, 0x0A4D0, 0x1D0B6, 0x0D250, 0x0D520, 0x0DD45,  /* 2030 */
+  0x0B5A0, 0x056D0, 0x055B2, 0x049B0, 0x0A577, 0x0A4B0, 0x0AA50, 0x1B255, 0x06D20, 0x0ADA0,  /* 2040 */
+  0x14B63, 0x09370, 0x049F8, 0x04970, 0x064B0, 0x168A6, 0x0EA50, 0x06AA0, 0x1A6C4, 0x0AAE0,  /* 2050 */
+  0x092E0, 0x0D2E3, 0x0C960, 0x0D557, 0x0D4A0, 0x0DA50, 0x05D55, 0x056A0, 0x0A6D0, 0x055D4,  /* 2060 */
+  0x052D0, 0x0A9B8, 0x0A950, 0x0B4A0, 0x0B6A6, 0x0AD50, 0x055A0, 0x0ABA4, 0x0A5B0, 0x052B0,  /* 2070 */
+  0x0B273, 0x06930, 0x07337, 0x06AA0, 0x0AD50, 0x14B55, 0x04B60, 0x0A570, 0x054E4, 0x0D160,  /* 2080 */
+  0x0E968, 0x0D520, 0x0DAA0, 0x16AA6, 0x056D0, 0x04AE0, 0x0A9D4, 0x0A2D0, 0x0D150, 0x0F252,  /* 2090 */
+};
+
+static const char* LUNAR_MON[12] = {
+  "正月", "二月", "三月", "四月", "五月", "六月",
+  "七月", "八月", "九月", "十月", "冬月", "腊月"
+};
+static const char* LUNAR_DAY[30] = {
+  "初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十",
+  "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十",
+  "廿一", "廿二", "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十"
+};
+
+static int lunarLeapMonth(int y) { return LUNAR_INFO[y - 1900] & 0x0F; }
+static int lunarMonthDays(int y, int m) {
+  return (LUNAR_INFO[y - 1900] & (0x10000u >> m)) ? 30 : 29;
+}
+static int lunarLeapDays(int y) {
+  if (!lunarLeapMonth(y)) return 0;
+  return (((LUNAR_INFO[y - 1900] >> 4) >> 12) & 1) ? 30 : 29;
+}
+static int lunarYearDays(int y) {
+  int s = 348;
+  uint32_t b = LUNAR_INFO[y - 1900] >> 4;
+  for (int i = 0; i < 12; ++i) s += (b >> i) & 1;
+  return s + lunarLeapDays(y);
+}
+
+static bool isLeapYear(int y) {
+  return (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
+}
+
+static void solarToLunar(int sy, int sm, int sd,
+                         int* ly, int* lm, int* ld, bool* lLeap) {
+  static const uint8_t MD[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+  long days = 0;
+  for (int y = 1900; y < sy; ++y) days += isLeapYear(y) ? 366 : 365;
+  for (int m = 1; m < sm; ++m) days += MD[m - 1] + ((m == 2 && isLeapYear(sy)) ? 1 : 0);
+  days += sd - 1 - 30;                   /* 1900-01-31 = 农历 1900 年正月初一 */
+
+  int y = 1900;
+  while (y < 2099 && days >= lunarYearDays(y)) { days -= lunarYearDays(y); ++y; }
+
+  int leapM = lunarLeapMonth(y);
+  int m = 1;
+  bool l = false;
+  while (m <= 12) {
+    int dm = l ? lunarLeapDays(y) : lunarMonthDays(y, m);
+    if (days < dm) break;
+    days -= dm;
+    if (l) { l = false; ++m; }
+    else if (m == leapM) { l = true; }
+    else { ++m; }
+  }
+  *ly = y; *lm = m; *ld = (int)days + 1; *lLeap = l;
+}
+
+/* 21 世纪 24 节气 C 值（寿星通用公式，已用天文算法校验 2020-2045） */
+static const float TERM_C[24] = {
+  5.4055f, 20.12f,  3.87f,  18.73f,  5.63f,  20.646f,   /* 1-3 月 */
+  4.81f,   20.1f,   5.52f,  21.04f,  5.678f, 21.37f,    /* 4-6 月 */
+  7.108f,  22.83f,  7.5f,   23.13f,  7.646f, 23.042f,   /* 7-9 月 */
+  8.318f,  23.438f, 7.438f, 22.36f,  7.18f,  21.94f     /* 10-12 月 */
+};
+static const char* TERM_NAME[24] = {
+  "小寒", "大寒", "立春", "雨水", "惊蛰", "春分",
+  "清明", "谷雨", "立夏", "小满", "芒种", "夏至",
+  "小暑", "大暑", "立秋", "处暑", "白露", "秋分",
+  "寒露", "霜降", "立冬", "小雪", "大雪", "冬至"
+};
+
+/* 通用公式的已知例外（与天文实测差 1 天） */
+static int termFix(int y, int idx) {
+  if (y == 2020 && idx == 22) return -1;
+  if (y == 2021 && idx == 23) return -1;
+  if (y == 2026 && idx == 3)  return -1;
+  if (y == 2037 && idx == 17) return -1;
+  if (y == 2040 && idx == 18) return -1;
+  if (y == 2042 && idx == 13) return -1;
+  return 0;
+}
+
+static int termDay(int y, int idx) {
+  int yy = y % 100;
+  int d = (int)(yy * 0.2422f + TERM_C[idx]) - (yy / 4);
+  if (isLeapYear(y) && idx < 4) d += 1;
+  return d + termFix(y, idx);
+}
+
+/* 今天如果是节气日，返回节气名，否则返回空串 */
+static const char* solarTermToday() {
+  time_t now = time(nullptr);
+  struct tm tmv;
+  localtime_r(&now, &tmv);
+  if (now < 1600000000) return "";
+
+  int y = tmv.tm_year + 1900, m = tmv.tm_mon + 1, d = tmv.tm_mday;
+  int i0 = (m - 1) * 2;
+  for (int k = 0; k < 2; ++k) {
+    if (termDay(y, i0 + k) == d) return TERM_NAME[i0 + k];
+  }
+  return "";
+}
+
+/* 生成 "农历冬月初三" / "农历闰四月初十" */
+static void fmtLunar(char* out, size_t n) {
+  time_t now = time(nullptr);
+  struct tm tmv;
+  localtime_r(&now, &tmv);
+  if (now < 1600000000) { snprintf(out, n, "农历--"); return; }
+
+  int ly, lm, ld;
+  bool lp;
+  solarToLunar(tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
+               &ly, &lm, &ld, &lp);
+  snprintf(out, n, "农历%s%s%s", lp ? "闰" : "",
+           LUNAR_MON[lm - 1], LUNAR_DAY[ld - 1]);
+}
+
 /* ---------------- 主界面 ---------------- */
 
 static void renderTFT() {
-  if (!g_n) return;
   lgfx::LovyanGFX* g = gfx;
   char buf[64], date[12], clk[12], idx[16], db[8];
 
   g->startWrite();
   g->fillScreen(CLR_BG);
+
+  /* ---------- 主页：日期/星期/时间/信号/开发者 + 分组入口 ---------- */
+  if (g_mode == MODE_HOME) {
+    int rssi = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : -99;
+    snprintf(db, sizeof(db), "%ddB", rssi);
+    fmtClock(clk, sizeof(clk));
+    fmtDate(date, sizeof(date));
+
+    /* 顶层：开发者（左）/ 时间（中，16px）/ 信号（右） */
+    txt(g, 5, 4, "开发者：杨东风", 10, CLR_DIM2);
+
+    int cw = wTxt(g, clk, 16, false, true);
+    txt(g, (TFT_W - cw) / 2, 0, clk, 16, CLR_FG, CLR_BG, false, true);
+
+    txt(g, TFT_W - 4 - wTxt(g, db, 10, false), 4, db, 10, CLR_DIM);
+
+    /* 第二行：阳历 + 星期 + 农历 + 当日节气 */
+    char lunar[32];
+    fmtLunar(lunar, sizeof(lunar));
+    const char* term = solarTermToday();
+    snprintf(buf, sizeof(buf), "%s %s %s%s%s", date, fmtWeek(), lunar,
+             term[0] ? " " : "", term);
+    txt(g, 5, 24, buf, 10, CLR_DIM);
+
+    g->drawFastHLine(0, HOME_SPLIT_Y, TFT_W, CLR_HAIR);
+
+    int nTab = homeTabCount();
+    int segW = TFT_W / nTab;
+    if (g_homeSel >= nTab) g_homeSel = 0;
+
+    for (int i = 0; i < nTab; ++i) {
+      const char* nm = homeTabName(i);
+      bool tw = tradGroup(nm);
+      bool hi = (i == g_homeSel);
+      int  sx = i * segW;
+      char lbl[24];
+      snprintf(lbl, sizeof(lbl), "%s %d", homeTabShort(i), groupCount(nm));
+
+      if (hi) g->fillRect(sx + 2, HOME_SPLIT_Y + 3, segW - 4, 22, CLR_FG);
+      int ww = wTxt(g, lbl, 10, tw);
+      txt(g, sx + (segW - ww) / 2, HOME_SPLIT_Y + 10, lbl, 10,
+          hi ? CLR_BG : CLR_FG, hi ? CLR_FG : CLR_BG, tw);
+      if (i) g->drawFastVLine(sx, HOME_SPLIT_Y + 5, 15, CLR_HAIR);
+    }
+
+    g->endWrite();
+    if (g_useSprite) spr.pushSprite(0, 0);
+    return;
+  }
+
+  if (!g_n) {
+    g->endWrite();
+    if (g_useSprite) spr.pushSprite(0, 0);
+    return;
+  }
 
   /* ---------- 选台列表 ---------- */
   if (g_mode == MODE_SELECT) {
@@ -545,16 +770,19 @@ static void playStation(int idx) {
   renderAll(true);
 }
 
-static void jumpGroup(int dir) {
-  if (!g_n) return;
-  const char* g0 = g_st[g_cur].group;
-  int i = g_cur;
-  for (int k = 0; k < g_n; ++k) {
-    i += dir;
-    if (i < 0)    i = g_n - 1;
-    if (i >= g_n) i = 0;
-    if (strcmp(g_st[i].group, g0) != 0) { playStation(i); return; }
+/* 某个分组的第一台，找不到返回 -1 */
+static int firstOfGroup(const char* grp) {
+  for (int i = 0; i < g_n; ++i) {
+    if (strcmp(g_st[i].group, grp) == 0) return i;
   }
+  return -1;
+}
+
+/* 回到主页（长按旋钮触发） */
+static void goHome() {
+  g_mode = MODE_HOME;
+  if (g_homeSel >= homeTabCount()) g_homeSel = 0;
+  renderAll(true);
 }
 
 /* ESP32-audioI2S 回调（可选） */
@@ -784,7 +1012,7 @@ static void reloadStations() {
     }
   }
   if (g_sel >= g_n) g_sel = 0;
-  g_mode = MODE_NORMAL;
+  if (g_homeSel >= homeTabCount()) g_homeSel = 0;
   prefs.putInt("ch", g_cur);
   renderAll(true);
 }
@@ -1079,9 +1307,13 @@ void loop() {
     renderAll(true);
   }
 
-  /* --- 旋钮：平时调音量，选台模式下滚动列表 --- */
+  /* --- 旋钮：主页选分组；选台模式滚动列表；平时调音量 --- */
   d = encCh.take();
-  if (d && g_n > 0) {
+  if (d && g_mode == MODE_HOME) {
+    int n = homeTabCount();
+    g_homeSel = ((g_homeSel + d) % n + n) % n;
+    renderAll(true);
+  } else if (d && g_n > 0) {
     if (g_mode == MODE_SELECT) {
       /* 快速旋转自动加速：1635 个台也能很快翻到底 */
       uint32_t now = millis();
@@ -1109,7 +1341,15 @@ void loop() {
     renderAll(true);
   }
   if (btnCh.shortPress()) {
-    if (g_mode == MODE_SELECT) {      // 再按一次 = 确认播放
+    if (g_mode == MODE_HOME) {          // 选中分组 = 进入该组第一台
+      int idx = firstOfGroup(homeTabName(g_homeSel));
+      if (idx >= 0) {
+        g_mode = MODE_NORMAL;
+        playStation(idx);
+      } else {
+        renderAll(true);
+      }
+    } else if (g_mode == MODE_SELECT) {  // 再按一次 = 确认播放
       g_mode = MODE_NORMAL;
       playStation(g_sel);
     } else {                          // 按下 = 进入选台列表
@@ -1121,14 +1361,8 @@ void loop() {
     }
     renderAll(true);
   }
-  if (btnCh.longPress()) {
-    if (g_mode == MODE_SELECT) {      // 长按 = 取消，恢复原台
-      g_mode = MODE_NORMAL;
-      playStation(g_cur);
-      renderAll(true);
-    } else {
-      jumpGroup(+1);                  // 播放界面长按 = 下一个分组
-    }
+  if (btnCh.longPress() && g_mode != MODE_HOME) {
+    goHome();                         /* 长按 = 回到主页 */
   }
 
   /* --- 状态刷新 --- */
