@@ -182,6 +182,60 @@ static String g_userSta;
 #define MAX_USER        1000
 #define MAX_USER_BYTES  120000
 
+/* ---------- 我的收藏：按 URL 记录，存放 LittleFS ---------- */
+#define FAV_PATH  "/fav.txt"
+static String g_fav;                       /* "\nurl1\nurl2"，首部 \n 便于整词匹配 */
+static int    g_favIdx[1024];              /* 收藏台在 g_st 中的下标 */
+static int    g_favN = 0;
+static bool   g_listFav = false;           /* 当前列表是否为收藏列表 */
+
+static bool isFav(const char* url) {
+  if (!url || !*url || g_fav.length() == 0) return false;
+  String k = "\n";
+  k += url;
+  return g_fav.indexOf(k) >= 0;
+}
+static int favCount() {
+  int c = 0;
+  for (int i = 0; i < (int)g_fav.length(); ++i)
+    if (g_fav[i] == '\n') ++c;
+  return c;
+}
+static void addFav(const char* url) {
+  if (!url || !*url || isFav(url)) return;
+  g_fav += "\n";
+  g_fav += url;
+}
+static void delFav(const char* url) {
+  if (!url || !*url) return;
+  String k = "\n";
+  k += url;
+  int p = g_fav.indexOf(k);
+  if (p >= 0) g_fav.remove(p, k.length());
+}
+static void loadFav() {
+  g_fav = "";
+  File f = LittleFS.open(FAV_PATH, "r");
+  if (!f) return;
+  while (f.available()) {
+    String line = f.readStringUntil('\n');
+    line.trim();
+    if (line.length()) addFav(line.c_str());
+  }
+  f.close();
+}
+static void saveFav() {
+  File f = LittleFS.open(FAV_PATH, "w");
+  if (!f) return;
+  if (g_fav.length() > 1) f.print(g_fav.substring(1));  /* 去掉首个 \n */
+  f.close();
+}
+static void buildFavList() {
+  g_favN = 0;
+  for (int i = 0; i < g_n && g_favN < 1024; ++i)
+    if (isFav(g_st[i].url)) g_favIdx[g_favN++] = i;
+}
+
 /* 常驻 Web 服务：正常播放时提供电台管理页，配网时提供配网页 */
 static WebServer g_srv(80);
 static DNSServer g_dns;
@@ -370,13 +424,19 @@ static const char* HOME_BASE[3]  = { "国际频道", "国内频道", "港澳台�
 static const char* HOME_SHORT[3] = { "国际", "国内", "港澳台" };
 
 static int homeTabCount() {
-  return (userCount() > 0) ? 4 : 3;
+  int n = 4;                       /* 国际 / 国内 / 港澳台 / 收藏 */
+  if (userCount() > 0) n++;
+  return n;
 }
 static const char* homeTabName(int i) {
-  return (i < 3) ? HOME_BASE[i] : "自定义";
+  if (i < 3) return HOME_BASE[i];
+  if (i == 3) return "收藏";
+  return "自定义";
 }
 static const char* homeTabShort(int i) {
-  return (i < 3) ? HOME_SHORT[i] : "自定义";
+  if (i < 3) return HOME_SHORT[i];
+  if (i == 3) return "收藏";
+  return "自定义";
 }
 /* 某个分组里的电台数量 */
 static int groupCount(const char* grp) {
@@ -669,7 +729,8 @@ static void renderTFT() {
       bool hi = (i == g_homeSel);
       int  sx = i * segW;
       char lbl[24];
-      snprintf(lbl, sizeof(lbl), "%s %d", homeTabShort(i), groupCount(nm));
+      int cnt = (i == 3) ? favCount() : groupCount(nm);
+      snprintf(lbl, sizeof(lbl), "%s %d", homeTabShort(i), cnt);
 
       if (hi) g->fillRect(sx + 2, HOME_SPLIT_Y + 3, segW - 4, 22, CLR_FG);
       int ww = wTxt(g, lbl, 10, tw);
@@ -691,21 +752,36 @@ static void renderTFT() {
 
   /* ---------- 选台列表 ---------- */
   if (g_mode == MODE_SELECT) {
-    g->drawFastHLine(0, 15, TFT_W, CLR_HAIR);
-    snprintf(buf, sizeof(buf), "选择 %d/%d  %s",
-             g_sel + 1, g_n, g_st[g_sel].group);
-    drawFit(g, 4, 2, buf, TFT_W - 8, 12, CLR_FG, CLR_BG);
+    int ln = g_listFav ? g_favN : g_n;
+    int sel = ln ? (((g_sel % ln) + ln) % ln) : 0;
 
-    for (int i = 0; i < 3; ++i) {
-      int id = g_sel + i - 1;
-      while (id < 0)    id += g_n;
-      while (id >= g_n) id -= g_n;
-      int  y  = 25 + i * 18;
-      bool hi = (i == 1);
-      if (hi) g->fillRect(2, y - 3, TFT_W - 4, 17, CLR_FG);
-      drawFit(g, 8, y, g_st[id].name, TFT_W - 16, 12,
-              hi ? CLR_BG : (id == g_cur ? CLR_FG : CLR_DIM),
-              hi ? CLR_FG : CLR_BG, tradGroup(g_st[id].group));
+    g->drawFastHLine(0, 15, TFT_W, CLR_HAIR);
+
+    if (ln <= 0) {
+      drawFit(g, 4, 2, "收藏夹是空的", TFT_W - 8, 12, CLR_FG, CLR_BG);
+      drawFit(g, 8, 30, "按备用键给电台打星", TFT_W - 16, 10, CLR_DIM, CLR_BG);
+    } else {
+      int sid = g_listFav ? g_favIdx[sel] : sel;
+      snprintf(buf, sizeof(buf), "%s %d/%d  %s",
+               g_listFav ? "收藏" : "选择", sel + 1, ln, g_st[sid].group);
+      drawFit(g, 4, 2, buf, TFT_W - 8, 12, CLR_FG, CLR_BG);
+
+      for (int i = 0; i < 3; ++i) {
+        int k = sel + i - 1;
+        while (k < 0)   k += ln;
+        while (k >= ln) k -= ln;
+        int id = g_listFav ? g_favIdx[k] : k;
+        int  y  = 25 + i * 18;
+        bool hi = (i == 1);
+        if (hi) g->fillRect(2, y - 3, TFT_W - 4, 17, CLR_FG);
+
+        char nb[96];
+        snprintf(nb, sizeof(nb), "%s%s",
+                 isFav(g_st[id].url) ? "★ " : "", g_st[id].name);
+        drawFit(g, 8, y, nb, TFT_W - 16, 12,
+                hi ? CLR_BG : (id == g_cur ? CLR_FG : CLR_DIM),
+                hi ? CLR_FG : CLR_BG, tradGroup(g_st[id].group));
+      }
     }
     g->endWrite();
     if (g_useSprite) spr.pushSprite(0, 0);
@@ -1270,6 +1346,7 @@ void setup() {
   if (!LittleFS.begin(true, "/littlefs", 10, "userdata"))
     Serial.println("[fs] LittleFS mount failed");
   loadUserStations();
+  loadFav();
   parseStations();
   Serial.printf("stations: %d (custom %d)\n", g_n, userCount());
 
@@ -1347,8 +1424,11 @@ void loop() {
       g_lastDet = now;
 
       g_sel += d * step;
-      g_sel %= g_n;                  /* 双向循环，任何台都能转到 */
-      if (g_sel < 0) g_sel += g_n;
+      int ln = g_listFav ? g_favN : g_n;
+      if (ln > 0) {
+        g_sel %= ln;                 /* 双向循环，任何台都能转到 */
+        if (g_sel < 0) g_sel += ln;
+      }
     } else {
       g_vol = constrain(g_vol + d, 0, 21);
       audio.setVolume(g_vol);
@@ -1358,29 +1438,59 @@ void loop() {
   }
 
   /* --- 按键 --- */
-  if (btnVol.shortPress()) {          // 备用旋钮：暂停 / 继续
-    audio.pauseResume();
-    g_state = (g_state == ST_PAUSE) ? ST_PLAY : ST_PAUSE;
+  if (btnVol.shortPress()) {          // 备用旋钮：列表里打星，其他时候暂停 / 继续
+    if (g_mode == MODE_SELECT) {
+      int ln = g_listFav ? g_favN : g_n;
+      if (ln > 0) {
+        int k = ((g_sel % ln) + ln) % ln;
+        int sid = g_listFav ? g_favIdx[k] : k;
+        if (isFav(g_st[sid].url)) delFav(g_st[sid].url);
+        else                      addFav(g_st[sid].url);
+        saveFav();
+        if (g_listFav) {
+          buildFavList();
+          if (g_sel >= g_favN) g_sel = g_favN ? g_favN - 1 : 0;
+        }
+      }
+    } else {
+      audio.pauseResume();
+      g_state = (g_state == ST_PAUSE) ? ST_PLAY : ST_PAUSE;
+    }
     renderAll(true);
   }
   if (btnCh.shortPress()) {
-    if (g_mode == MODE_HOME) {          // 选中分组 = 进入该组第一台
-      int idx = firstOfGroup(homeTabName(g_homeSel));
-      if (idx >= 0) {
-        g_mode = MODE_NORMAL;
-        playStation(idx);
-      } else {
-        renderAll(true);
+    if (g_mode == MODE_HOME) {
+      if (g_homeSel == 3) {                  // 收藏夹入口
+        buildFavList();
+        if (g_favN > 0) {
+          audio.stopSong();
+          g_state   = ST_IDLE;
+          g_listFav = true;
+          g_mode    = MODE_SELECT;
+          g_sel     = 0;
+          g_lastDet = 0;
+        }
+      } else {                              // 选中分组 = 进入该组第一台
+        int idx = firstOfGroup(homeTabName(g_homeSel));
+        if (idx >= 0) {
+          g_mode = MODE_NORMAL;
+          playStation(idx);
+        }
       }
-    } else if (g_mode == MODE_SELECT) {  // 再按一次 = 确认播放
-      g_mode = MODE_NORMAL;
-      playStation(g_sel);
-    } else {                          // 按下 = 进入选台列表
-      audio.stopSong();               // 先停台，选台时不再占网络
-      g_state = ST_IDLE;
-      g_mode  = MODE_SELECT;
-      g_sel   = g_cur;
-      g_lastDet = 0;                  // 复位加速计时，避免第一格就跳很远
+    } else if (g_mode == MODE_SELECT) {     // 再按一次 = 确认播放
+      if (g_listFav && g_favN == 0) {
+        goHome();
+      } else {
+        g_mode = MODE_NORMAL;
+        playStation(g_listFav ? g_favIdx[g_sel] : g_sel);
+      }
+    } else {                                // 按下 = 进入选台列表
+      audio.stopSong();                     // 先停台，选台时不再占网络
+      g_state   = ST_IDLE;
+      g_listFav = false;
+      g_mode    = MODE_SELECT;
+      g_sel     = g_cur;
+      g_lastDet = 0;                        // 复位加速计时，避免第一格就跳很远
     }
     renderAll(true);
   }
