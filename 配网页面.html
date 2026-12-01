@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101827">
+<title>网络收音机 · WiFi 配网</title>
+<style>
+  :root{
+    --ink:#14181f; --ink-2:#4a4f59; --ink-3:#8a8f99;
+    --line:#e4e7ec; --bg:#f4f5f7; --card:#fff;
+    --accent:#14181f; --ok:#0f7a4a; --ok-soft:#e9f6ef;
+    --danger:#b42318; --danger-soft:#fdecea;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:440px; margin:0 auto; padding:28px 20px 40px}
+
+  .brand{display:flex; align-items:center; gap:10px; margin-bottom:22px}
+  .logo{
+    width:38px; height:38px; border-radius:11px; background:var(--accent); color:#fff;
+    display:flex; align-items:center; justify-content:center; font-size:18px; font-weight:700;
+    letter-spacing:.5px;
+  }
+  .brand h1{font-size:18px; margin:0; line-height:1.3}
+  .brand p{margin:2px 0 0; font-size:12px; color:var(--ink-3)}
+
+  .card{background:var(--card); border:1px solid var(--line); border-radius:16px; padding:20px}
+  .hint{font-size:13px; color:var(--ink-2); line-height:1.7; margin:0 0 18px}
+  .hint b{color:var(--ink)}
+
+  label{display:block; font-size:13px; font-weight:600; color:var(--ink-2); margin:0 0 8px}
+  .field{margin-bottom:18px}
+  input{
+    width:100%; padding:13px 14px; font-size:16px; color:var(--ink);
+    border:1px solid var(--line); border-radius:11px; background:#fbfbfc; outline:none;
+    transition:border-color .15s, background .15s;
+  }
+  input:focus{border-color:var(--accent); background:#fff}
+  input::placeholder{color:#a6abb5}
+
+  .pw{position:relative}
+  .pw input{padding-right:52px}
+  .pw button{
+    position:absolute; right:6px; top:50%; transform:translateY(-50%);
+    border:0; background:none; color:var(--ink-3); font-size:12px;
+    padding:8px 10px; border-radius:8px; cursor:pointer;
+  }
+  .pw button:active{background:#f0f1f4}
+
+  .nets{margin:0 0 6px; max-height:188px; overflow:auto; border:1px solid var(--line); border-radius:11px}
+  .net{
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    width:100%; padding:11px 13px; border:0; background:#fff; text-align:left;
+    font-size:14px; color:var(--ink); cursor:pointer; border-bottom:1px solid #f0f1f4;
+  }
+  .net:last-child{border-bottom:0}
+  .net:hover{background:#f7f8fa}
+  .net[aria-pressed="true"]{background:var(--ok-soft); color:var(--ok)}
+  .net .nm{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .net .db{font-size:12px; color:var(--ink-3); white-space:nowrap}
+  .net[aria-pressed="true"] .db{color:var(--ok)}
+
+  .submit{
+    width:100%; margin-top:4px; padding:15px; font-size:16px; font-weight:600;
+    color:#fff; background:var(--accent); border:0; border-radius:12px; cursor:pointer;
+  }
+  .submit:active{opacity:.88}
+  .submit:disabled{opacity:.45; cursor:default}
+
+  .foot{font-size:12px; color:var(--ink-3); line-height:1.8; margin-top:16px}
+  .foot code{background:#f0f1f4; border-radius:4px; padding:1px 5px; font-size:11.5px}
+
+  .msg{display:none; margin-top:14px; padding:11px 13px; border-radius:10px; font-size:13px; line-height:1.6}
+  .msg.err{display:block; background:var(--danger-soft); color:var(--danger)}
+  .msg.ok{display:block; background:var(--ok-soft); color:var(--ok)}
+
+  .overlay{
+    position:fixed; inset:0; background:rgba(16,24,39,.55);
+    display:none; align-items:center; justify-content:center; padding:24px;
+  }
+  .overlay.show{display:flex}
+  .panel{
+    width:100%; max-width:320px; background:#fff; border-radius:16px; padding:26px 22px; text-align:center;
+  }
+  .spinner{
+    width:34px; height:34px; margin:0 auto 14px; border-radius:50%;
+    border:3px solid #e6e9ee; border-top-color:var(--accent);
+    animation:spin .8s linear infinite;
+  }
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .panel h2{font-size:17px; margin:0 0 6px}
+  .panel p{font-size:13px; color:var(--ink-3); margin:0; line-height:1.7}
+
+  @media (prefers-reduced-motion: reduce){ .spinner{animation:none} }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="brand">
+    <div class="logo">R</div>
+    <div>
+      <h1>网络收音机</h1>
+      <p>WiFi 配网 · WebRadio 热点</p>
+    </div>
+  </div>
+
+  <div class="card">
+    <p class="hint">
+      手机已连接设备热点 <b id="apName">WebRadio-XXXX</b>。<br>
+      选择或输入家里的 <b>2.4G</b> WiFi，保存后设备自动重启连接。
+    </p>
+
+    <div class="field">
+      <label>附近的 WiFi（点选后自动填入）</label>
+      <div class="nets" id="nets" role="group" aria-label="附近的 WiFi"></div>
+    </div>
+
+    <form id="form">
+      <div class="field">
+        <label for="ssid">WiFi 名称</label>
+        <input id="ssid" name="ssid" list="ss" autocomplete="off" required
+               placeholder="选择上面的网络，或手动输入" />
+        <datalist id="ss"></datalist>
+      </div>
+
+      <div class="field">
+        <label for="pass">密码</label>
+        <div class="pw">
+          <input id="pass" name="pass" type="password" autocomplete="off"
+                 placeholder="没有密码可留空" />
+          <button type="button" id="eye" aria-label="显示密码">显示</button>
+        </div>
+      </div>
+
+      <div class="msg" id="msg" role="status"></div>
+
+      <button class="submit" type="submit" id="save">保存并重启</button>
+    </form>
+
+    <div class="foot">
+      仅支持 2.4GHz 频段，5GHz 网络无法连接。<br>
+      保存后热点会消失，设备重启并连接新网络；<br>
+      若仍失败，设备会再次开放热点，可重新配网。
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="overlay">
+  <div class="panel">
+    <div class="spinner"></div>
+    <h2>已保存，正在重启</h2>
+    <p>设备将连接 <b id="doneSsid">—</b><br>约 10 秒后自动播放，热点会断开。</p>
+  </div>
+</div>
+
+<script>
+/* 预览版：以下列表为示例数据；设备内页面由固件 WiFi.scanNetworks() 实时生成 */
+var DEMO_NETS = [
+  { ssid: "Home-2.4G",      dbm: -47 },
+  { ssid: "TP-LINK_5F2A",   dbm: -61 },
+  { ssid: "ChinaNet-8kXe",  dbm: -73 },
+  { ssid: "iPhone 热点",     dbm: -85 }
+];
+
+var netsEl = document.getElementById("nets");
+var ssidEl = document.getElementById("ssid");
+var passEl = document.getElementById("pass");
+var msgEl  = document.getElementById("msg");
+var formEl = document.getElementById("form");
+var overlay= document.getElementById("overlay");
+var doneEl = document.getElementById("doneSsid");
+var dataList = document.getElementById("ss");
+
+DEMO_NETS.forEach(function (n) {
+  var b = document.createElement("button");
+  b.type = "button";
+  b.className = "net";
+  b.setAttribute("aria-pressed", "false");
+
+  var nm = document.createElement("span");
+  nm.className = "nm";
+  nm.textContent = n.ssid;
+
+  var db = document.createElement("span");
+  db.className = "db";
+  db.textContent = n.dbm + " dBm";
+
+  b.appendChild(nm);
+  b.appendChild(db);
+
+  b.addEventListener("click", function () {
+    var all = netsEl.querySelectorAll(".net");
+    for (var i = 0; i < all.length; i++) all[i].setAttribute("aria-pressed", "false");
+    b.setAttribute("aria-pressed", "true");
+    ssidEl.value = n.ssid;
+    msgEl.className = "msg";
+    passEl.focus();
+  });
+
+  netsEl.appendChild(b);
+
+  var opt = document.createElement("option");
+  opt.value = n.ssid;
+  opt.label = n.dbm + " dBm";
+  dataList.appendChild(opt);
+});
+
+document.getElementById("eye").addEventListener("click", function () {
+  var show = passEl.type === "password";
+  passEl.type = show ? "text" : "password";
+  this.textContent = show ? "隐藏" : "显示";
+});
+
+formEl.addEventListener("submit", function (e) {
+  e.preventDefault();
+  var ssid = ssidEl.value.trim();
+  if (!ssid) {
+    msgEl.className = "msg err";
+    msgEl.textContent = "请先填写 WiFi 名称。";
+    return;
+  }
+  msgEl.className = "msg";
+  doneEl.textContent = ssid;
+  overlay.classList.add("show");
+});
+</script>
+</body>
+</html>

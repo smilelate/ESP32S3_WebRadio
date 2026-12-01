@@ -1,0 +1,20 @@
+# Arduino IDE build output — generated locally, not portable
+build/
+*.o
+*.d
+*.a
+*.elf
+*.map
+*.bin
+
+# OS / IDE cruft
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Local user config
+*.local
+*.user

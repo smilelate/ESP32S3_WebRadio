@@ -1,0 +1,5 @@
+# ESP32-S3 N16R8 自定义分区：APP 10MB（含简体+繁体两套中文字库）
+# Name,     Type, SubType, Offset,   Size,     Flags
+nvs,        data, nvs,     0x9000,   0x5000,
+otadata,    data, ota,     0xe000,   0x2000,
+factory,    app,  factory, 0x10000,  0xA00000,

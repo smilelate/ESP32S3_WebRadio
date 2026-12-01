@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ESP32-S3 网络收音机 · 技术交底书</title>
+<style>
+  :root{
+    --ink:#14181f; --ink-2:#3c4553; --ink-3:#6b7484;
+    --line:#e2e6ec; --line-2:#eef1f5;
+    --bg:#ffffff; --bg-soft:#f6f8fa;
+    --accent:#1f4fd8; --accent-soft:#eef3ff;
+    --ok:#0f7a4a; --ok-soft:#e9f6ef;
+    --warn:#a35a00; --warn-soft:#fdf3e5;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-print-color-adjust:exact; print-color-adjust:exact}
+  body{
+    margin:0; background:#eef0f3; color:var(--ink);
+    font-family:"PingFang SC","Microsoft YaHei","Source Han Sans SC",system-ui,-apple-system,sans-serif;
+    font-size:14px; line-height:1.75;
+  }
+  .page{
+    max-width:900px; margin:24px auto; background:var(--bg);
+    box-shadow:0 1px 3px rgba(20,24,31,.12),0 12px 32px rgba(20,24,31,.08);
+    border-radius:10px; overflow:hidden;
+  }
+
+  /* ---------- 封面 ---------- */
+  .cover{padding:44px 48px 30px; background:#101827; color:#fff}
+  .cover .kicker{font-size:12px; letter-spacing:.18em; color:#8ea6d8; text-transform:uppercase}
+  .cover h1{margin:10px 0 6px; font-size:30px; line-height:1.3; letter-spacing:.01em}
+  .cover .sub{color:#b9c6de; font-size:14px}
+  .meta{display:flex; flex-wrap:wrap; gap:10px; margin-top:22px}
+  .meta div{background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.14);
+    border-radius:8px; padding:8px 12px; font-size:12px; color:#d6def0}
+  .meta b{color:#fff; font-weight:600}
+
+  /* ---------- 正文 ---------- */
+  main{padding:10px 48px 48px}
+  h2{font-size:19px; margin:38px 0 12px; padding-bottom:8px; border-bottom:1px solid var(--line)}
+  h2 .no{color:var(--accent); font-weight:700; margin-right:8px}
+  h3{font-size:15px; margin:22px 0 8px; color:var(--ink)}
+  p{margin:8px 0}
+  ul,ol{margin:8px 0 8px 20px; padding:0}
+  li{margin:4px 0}
+  small{color:var(--ink-3)}
+
+  table{width:100%; border-collapse:collapse; margin:12px 0; font-size:13px}
+  th,td{border:1px solid var(--line); padding:8px 10px; text-align:left; vertical-align:top}
+  th{background:var(--bg-soft); font-weight:600; color:var(--ink-2); white-space:nowrap}
+  td code{white-space:nowrap}
+  tbody tr:nth-child(even){background:#fbfcfd}
+
+  code{font-family:"Cascadia Mono",Consolas,"Courier New",monospace; font-size:12.5px;
+    background:#f2f4f7; border:1px solid var(--line-2); border-radius:4px; padding:1px 5px}
+  pre{background:#0f1622; color:#dbe4f3; border-radius:8px; padding:14px 16px; overflow:auto;
+    font-family:"Cascadia Mono",Consolas,monospace; font-size:12.5px; line-height:1.6}
+  pre code{background:none; border:0; padding:0; color:inherit; font-size:12.5px; white-space:pre}
+
+  .note,.warn,.ok{border-radius:8px; padding:10px 14px; margin:12px 0; font-size:13px}
+  .note{background:var(--accent-soft); border-left:3px solid var(--accent)}
+  .warn{background:var(--warn-soft); border-left:3px solid var(--warn)}
+  .ok{background:var(--ok-soft); border-left:3px solid var(--ok)}
+  .tag{display:inline-block; font-size:11px; line-height:18px; padding:1px 8px; border-radius:999px;
+    background:var(--accent-soft); color:var(--accent); margin-right:6px}
+  .tag.gray{background:#eef1f5; color:var(--ink-3)}
+
+  .grid2{display:grid; grid-template-columns:1fr 1fr; gap:14px}
+  .card{border:1px solid var(--line); border-radius:8px; padding:12px 14px; background:#fff}
+  .card h4{margin:0 0 6px; font-size:13px; color:var(--ink-2)}
+  .card p{margin:0; font-size:13px; color:var(--ink-2)}
+
+  .toc{border:1px solid var(--line); border-radius:8px; padding:14px 18px; background:var(--bg-soft); margin-top:24px}
+  .toc h4{margin:0 0 6px; font-size:13px; color:var(--ink-3); font-weight:600}
+  .toc ol{margin:0; columns:2; column-gap:28px}
+  .toc a{color:var(--ink-2); text-decoration:none; font-size:13px}
+  .toc a:hover{color:var(--accent)}
+
+  .screen-frame{background:#0a0d14; border-radius:8px; padding:6px; margin:12px 0}
+  .screen-frame svg{display:block; width:100%; height:auto; border-radius:4px}
+  .cap{font-size:12px; color:var(--ink-3); text-align:center; margin:6px 0 0}
+
+  .foot{margin-top:34px; padding-top:14px; border-top:1px solid var(--line);
+    font-size:12px; color:var(--ink-3); display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px}
+
+  a{color:var(--accent)}
+  .filelink{font-family:"Cascadia Mono",Consolas,monospace; font-size:12.5px}
+
+  @media print{
+    body{background:#fff; font-size:12px}
+    .page{max-width:none; margin:0; border-radius:0; box-shadow:none}
+    .cover{padding:34px 36px 24px}
+    main{padding:6px 36px 30px}
+    h2{page-break-after:avoid}
+    table,pre,.card,.note,.warn,.ok{page-break-inside:avoid}
+    @page{size:A4; margin:14mm}
+  }
+  @media (max-width:720px){
+    .cover{padding:28px 22px 22px}
+    main{padding:6px 22px 30px}
+    .grid2{grid-template-columns:1fr}
+    .toc ol{columns:1}
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="cover">
+    <div class="kicker">Technical Handover Document</div>
+    <h1>ESP32-S3 网络收音机<br>技术交底书</h1>
+    <div class="sub">硬件接线 · 固件说明 · 编译烧录 · 运维交接</div>
+    <div class="meta">
+      <div>版本 <b>v1.0</b></div>
+      <div>日期 <b>2026-11-30</b></div>
+      <div>主控 <b>ESP32-S3 N16R8</b></div>
+      <div>显示 <b>2.25" ST7789 284×76</b></div>
+      <div>电台 <b>1635 个</b></div>
+      <div>开发者 <b>杨东风</b></div>
+    </div>
+  </header>
+
+  <main>
+
+    <div class="toc">
+      <h4>目录</h4>
+      <ol>
+        <li><a href="#s1">项目概述</a></li>
+        <li><a href="#s2">硬件组成</a></li>
+        <li><a href="#s3">接线定义与检查</a></li>
+        <li><a href="#s4">固件设计说明</a></li>
+        <li><a href="#s5">编译环境与参数</a></li>
+        <li><a href="#s6">烧录步骤</a></li>
+        <li><a href="#s7">操作与配网</a></li>
+        <li><a href="#s8">交付物清单</a></li>
+        <li><a href="#s9">验收自检</a></li>
+        <li><a href="#s10">常见问题</a></li>
+      </ol>
+    </div>
+
+    <!-- ============ 1 ============ -->
+    <h2 id="s1"><span class="no">01</span>项目概述</h2>
+    <p>本项目为一台基于 <b>ESP32-S3</b> 的独立网络收音机：开机自动连接 WiFi，从内置的 <b>1635 个</b>网络电台中播放音频，所有交互（音量、选台、分组切换）通过一个旋转编码器完成，无需手机或电脑。</p>
+    <div class="grid2">
+      <div class="card"><h4>音频链路</h4><p>ESP32-S3 通过 I2S 输出数字音频 → MAX98357A 解码放大 → 3W/4Ω 喇叭</p></div>
+      <div class="card"><h4>显示</h4><p>2.25 寸长条屏（ST7789，284×76 横屏），纯黑底白字，显示台名、分组、信号、时钟</p></div>
+      <div class="card"><h4>交互</h4><p>旋转=调音量 / 列表中翻台；短按=进列表·确认；长按=取消·切换分组</p></div>
+      <div class="card"><h4>配网</h4><p>内置 6 组 WiFi 记忆 + 热点配网页（手机连热点后填表保存）</p></div>
+    </div>
+
+    <!-- ============ 2 ============ -->
+    <h2 id="s2"><span class="no">02</span>硬件组成</h2>
+    <table>
+      <thead><tr><th>序号</th><th>部件</th><th>规格</th><th>数量</th><th>作用</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>主控板</td><td>ESP32-S3 DevKit N16R8（16MB Flash + 8MB OPI PSRAM，板载 PCB 天线）</td><td>1</td><td>主控 / 解码 / WiFi</td></tr>
+        <tr><td>2</td><td>显示屏</td><td>2.25" TFT，ST7789，76(RGB)×284，8 针 SPI</td><td>1</td><td>状态与台名显示</td></tr>
+        <tr><td>3</td><td>音频功放</td><td>MAX98357A（I2S 输入，D 类放大）</td><td>1</td><td>驱动喇叭</td></tr>
+        <tr><td>4</td><td>喇叭</td><td>3W / 4Ω</td><td>1</td><td>发声</td></tr>
+        <tr><td>5</td><td>旋转编码器</td><td>带按键，5 针（GND / + / SW / DT / CLK）</td><td>1</td><td>音量与选台</td></tr>
+        <tr><td>6</td><td>杜邦线</td><td>母-母 若干</td><td>—</td><td>全部连接（不使用面包板）</td></tr>
+      </tbody>
+    </table>
+
+    <!-- ============ 3 ============ -->
+    <h2 id="s3"><span class="no">03</span>接线定义与检查</h2>
+
+    <h3>3.1 显示屏（8 针，丝印 GND/VCC/SCL/SDA/RES/DC/CS/BLK）</h3>
+    <table>
+      <thead><tr><th>屏幕引脚</th><th>接到 ESP32-S3</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>GND</td><td>GND</td><td>共地，必须接</td></tr>
+        <tr><td>VCC</td><td>3V3</td><td>只能用 3.3V，接 5V 会烧屏</td></tr>
+        <tr><td>SCL</td><td>GPIO12</td><td>SPI 时钟</td></tr>
+        <tr><td>SDA</td><td>GPIO11</td><td>SPI 数据（MOSI）</td></tr>
+        <tr><td>RES</td><td>EN / RST</td><td>与板子复位脚共用，固件里 <code>TFT_RST = -1</code></td></tr>
+        <tr><td>DC</td><td>GPIO13</td><td>数据/命令选择</td></tr>
+        <tr><td>CS</td><td>GPIO10</td><td>片选</td></tr>
+        <tr><td>BLK</td><td>GPIO15</td><td>背光 PWM，PWM 通道 7</td></tr>
+      </tbody>
+    </table>
+
+    <h3>3.2 功放 MAX98357A</h3>
+    <table>
+      <thead><tr><th>功放引脚</th><th>接到</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>Vin</td><td>5V</td><td>必须 5V，3.3V 供电声音会很小</td></tr>
+        <tr><td>GND</td><td>GND</td><td>与主控共地</td></tr>
+        <tr><td>SD</td><td>3V3</td><td>拉高=常开（不用静音控制）</td></tr>
+        <tr><td>GAIN</td><td>悬空</td><td>悬空 9dB；接 GND 为 15dB（底噪也会变大）</td></tr>
+        <tr><td>LRC</td><td>GPIO5</td><td>I2S 左右声道时钟</td></tr>
+        <tr><td>BCLK</td><td>GPIO4</td><td>I2S 位时钟</td></tr>
+        <tr><td>DIN</td><td>GPIO6</td><td>I2S 数据</td></tr>
+        <tr><td>+ / −（喇叭端子）</td><td>3W 喇叭</td><td>直接接喇叭两根线，不分正负也能响</td></tr>
+      </tbody>
+    </table>
+
+    <h3>3.3 旋转编码器</h3>
+    <table>
+      <thead><tr><th>编码器引脚</th><th>接到</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>GND</td><td>GND</td><td>公共端</td></tr>
+        <tr><td>+</td><td>3V3</td><td>上拉电源（固件内部也开了 INPUT_PULLUP）</td></tr>
+        <tr><td>SW</td><td>GPIO48</td><td>按键；该脚同时带板载 RGB 灯，按下时灯可能闪，不影响功能</td></tr>
+        <tr><td>DT</td><td>GPIO47</td><td>编码 B 相</td></tr>
+        <tr><td>CLK</td><td>GPIO38</td><td>编码 A 相</td></tr>
+      </tbody>
+    </table>
+
+    <h3>3.4 接线图</h3>
+    <p>实物级接线图（含 21 根线编号、3D 效果、逐线核对）见交付文件 <b>接线圈.html</b>，双击用浏览器打开即可放大查看。</p>
+    <div class="note">该图与本节引脚表、固件中的 <code>#define</code> 三处数据同源，任何一处修改都必须同步另两处。</div>
+
+    <h3>3.5 上电前检查</h3>
+    <ul>
+      <li>屏幕 VCC 是否误接 5V（必须 3V3）；功放 Vin 是否接到 5V（必须 5V）。</li>
+      <li>所有 GND 是否共地：屏幕、功放、编码器、主控四处 GND 必须连通。</li>
+      <li>喇叭是否接在功放的螺丝端子/排针上，而不是接在屏幕或主控上。</li>
+      <li>杜邦线是否插到底、无虚接；上电后先看背光是否点亮，再听是否有底噪。</li>
+    </ul>
+
+    <!-- ============ 4 ============ -->
+    <h2 id="s4"><span class="no">04</span>固件设计说明</h2>
+
+    <h3>4.1 运行流程</h3>
+    <ol>
+      <li>上电 → 初始化屏幕（SPI2，40MHz）→ 显示启动信息。</li>
+      <li>读取 NVS 中上次成功的 WiFi，失败则按 <code>WIFI_LIST</code> 顺序尝试，最多 6 组记忆。</li>
+      <li>全部失败 → 开启热点 <code>WebRadio-XXXX</code>，手机连上后访问 <code>192.168.4.1</code> 填表配网。</li>
+      <li>联网后校时（NTP）→ 解析内置电台表 → 播放上次的电台。</li>
+      <li>主循环：解码输出（<code>audio.loop()</code>）+ 编码器轮询 + 每 1 秒整屏刷新。</li>
+    </ol>
+
+    <h3>4.2 界面布局（当前采用「极简大字」方案）</h3>
+    <div class="screen-frame">
+      <svg viewBox="0 0 284 76" width="100%" role="img" aria-label="界面布局示意">
+        <rect width="284" height="76" fill="#000"/>
+        <text x="6" y="15" font-size="9" fill="#8A8F98" font-family="PingFang SC,Microsoft YaHei,sans-serif">港澳台频道</text>
+        <text x="278" y="15" font-size="12" fill="#FFFFFF" text-anchor="end" font-family="Consolas,monospace">19:16</text>
+        <text x="246" y="15" font-size="9" fill="#8A8F98" text-anchor="end" font-family="PingFang SC,Microsoft YaHei,sans-serif">-46dB</text>
+        <text x="6" y="26" font-size="9" fill="#5A606A" font-family="PingFang SC,Microsoft YaHei,sans-serif">11-30 周日</text>
+        <text x="142" y="44" font-size="16" font-weight="700" fill="#FFFFFF" text-anchor="middle" font-family="PingFang SC,Microsoft YaHei,sans-serif">臺北流行音樂</text>
+        <line x1="70" y1="48" x2="214" y2="48" stroke="#2A2F38"/>
+        <circle cx="10" cy="60" r="2" fill="#3EF07A"/>
+        <text x="16" y="64" font-size="9" fill="#3EF07A" font-family="PingFang SC,Microsoft YaHei,sans-serif">播放</text>
+        <text x="142" y="64" font-size="9" fill="#7C86A8" text-anchor="middle" font-family="Consolas,monospace">4/1635</text>
+        <rect x="206" y="58" width="70" height="5" fill="#20242B"/>
+        <rect x="207" y="59" width="60" height="3" fill="#FFFFFF"/>
+        <text x="278" y="73" font-size="8" fill="#5A606A" text-anchor="end" font-family="PingFang SC,Microsoft YaHei,sans-serif">开发者：杨东风</text>
+      </svg>
+    </div>
+    <p class="cap">284×76 实际像素布局：分组 / dB+时间 / 日期 / 台名 / 状态·序号·音量条 / 署名</p>
+
+    <h3>4.3 交互映射</h3>
+    <table>
+      <thead><tr><th>操作</th><th>播放界面</th><th>选台列表</th></tr></thead>
+      <tbody>
+        <tr><td>旋转</td><td>调音量（0–21），写入 NVS</td><td>翻台，快速旋转自动加速（×3 / ×8 / ×25）</td></tr>
+        <tr><td>短按</td><td>进入选台列表（先停当前台，省流量）</td><td>确认并播放高亮台</td></tr>
+        <tr><td>长按</td><td>跳到下一个分组（港澳台 → 国内 → 国际）</td><td>取消，返回原台继续播放</td></tr>
+      </tbody>
+    </table>
+    <div class="note">选台加速规则：两次跳变间隔 &lt;40ms 跳 25 台，&lt;90ms 跳 8 台，&lt;160ms 跳 3 台，其余 1 台；索引对总台数取模，双向循环，不会卡死。</div>
+
+    <h3>4.4 电台数据</h3>
+    <ul>
+      <li>总量 <b>1635</b> 个，存放在固件末尾的 <code>STATION_DATA</code> 只读字符串中，每行「台名 \t 分组 \t URL」。</li>
+      <li>分组：<b>港澳台频道 97 / 国内频道 935 / 国际频道 603</b>，港澳台排在列表最前。</li>
+      <li>启动时复制到 PSRAM 并就地切分成 C 字符串，占用约 90KB。</li>
+      <li>港澳台组台名保留繁体原文（如「臺北流行音樂」），渲染时自动切换繁体字库。</li>
+    </ul>
+
+    <h3>4.5 字体与显示</h3>
+    <table>
+      <thead><tr><th>项目</th><th>取值</th></tr></thead>
+      <tbody>
+        <tr><td>字库</td><td>LovyanGFX 内置 <code>efontCN_10 / 12 / 16 / 16_b</code>（简体）与 <code>efontTW_*</code>（繁体）</td></tr>
+        <tr><td>字号档位</td><td>10 / 12 / 16（台名用 16 粗体，超长自动降 12 并截断加 <code>..</code>）</td></tr>
+        <tr><td>配色</td><td>纯黑底 + 纯白字 + 中性灰（不再有紫色偏色）</td></tr>
+        <tr><td>屏幕参数</td><td>panel 76×284，offset_x=82，offset_y=18，rotation=1，invert=true，SPI 40MHz</td></tr>
+        <tr><td>刷新策略</td><td>整屏 1 帧/秒；按键/旋钮即时重绘；避免抢占 <code>audio.loop()</code> 造成卡顿</td></tr>
+      </tbody>
+    </table>
+
+    <!-- ============ 5 ============ -->
+    <h2 id="s5"><span class="no">05</span>编译环境与参数</h2>
+    <table>
+      <thead><tr><th>项目</th><th>版本 / 取值</th></tr></thead>
+      <tbody>
+        <tr><td>开发板包</td><td>esp32 by Espressif <b>3.3.12</b></td></tr>
+        <tr><td>arduino-cli</td><td>1.6.0（Arduino IDE 2.x 自带）</td></tr>
+        <tr><td>音频库</td><td>ESP32-audioI2S <b>4.0.1</b>（schreibfaul1）</td></tr>
+        <tr><td>显示库</td><td>LovyanGFX <b>1.3.1</b></td></tr>
+        <tr><td>其他</td><td>WiFi / WebServer / DNSServer / Preferences / time（核心自带）</td></tr>
+        <tr><td>FQBN</td><td><code>esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,PartitionScheme=custom,CDCOnBoot=cdc</code></td></tr>
+        <tr><td>分区</td><td><code>partitions.csv</code>：nvs 0x9000/0x5000，otadata 0xE000/0x2000，factory <b>0x10000 / 0xA00000（10MB）</b></td></tr>
+      </tbody>
+    </table>
+    <div class="warn">固件同时打包简体与繁体两套中文字库，体积约 5.07MB，超出默认 3MB 应用分区，因此必须使用工程目录里的 <b>自定义分区</b>。在 Arduino IDE 中「工具 → Partition Scheme」要选 <b>Custom</b>，并在草图目录保留 <code>partitions.csv</code>。</div>
+
+    <h3>命令行编译（可复现构建）</h3>
+<pre><code>"C:\Users\28284\AppData\Local\Programs\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe" ^
+  compile --fqbn "esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,PartitionScheme=custom,CDCOnBoot=cdc" ^
+  --output-dir build "ESP32S3_WebRadio"</code></pre>
+    <p>编译产物（<code>build\</code> 目录）：</p>
+    <table>
+      <thead><tr><th>文件</th><th>大小</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td class="filelink">ESP32S3_WebRadio.ino.bin</td><td>5,065,968 B</td><td>应用固件（写 0x10000）</td></tr>
+        <tr><td class="filelink">ESP32S3_WebRadio.ino.bootloader.bin</td><td>19,968 B</td><td>二级引导（写 0x0）</td></tr>
+        <tr><td class="filelink">ESP32S3_WebRadio.ino.partitions.bin</td><td>3,072 B</td><td>分区表（写 0x8000）</td></tr>
+        <tr><td class="filelink">boot_app0.bin</td><td>8,192 B</td><td>OTA 引导数据（写 0xE000）</td></tr>
+        <tr><td class="filelink">ESP32S3_WebRadio.ino.merged.bin</td><td>约 5.0 MB</td><td>合片镜像，直接写 0x0</td></tr>
+      </tbody>
+    </table>
+
+    <!-- ============ 6 ============ -->
+    <h2 id="s6"><span class="no">06</span>烧录步骤</h2>
+
+    <h3>6.1 方式一：USB 线直刷（推荐，最快）</h3>
+    <p>使用 <b>USB</b> 口（不是 UART 口），数据线接到电脑后确认端口号（示例 COM3）。</p>
+<pre><code>"C:\Users\28284\AppData\Local\Arduino15\packages\esp32\tools\esptool_py\5.3.1\esptool.exe" ^
+  --chip esp32s3 -p COM3 -b 921600 write-flash 0x0 build\ESP32S3_WebRadio.ino.merged.bin</code></pre>
+    <p>看到 <code>Hash of data verified.</code> 与 <code>Hard resetting</code> 即完成。</p>
+
+    <h3>6.2 方式二：分区烧录（保留 NVS 里的 WiFi / 音量）</h3>
+<pre><code>esptool.exe --chip esp32s3 -p COM3 -b 921600 write-flash ^
+  0x0     build\ESP32S3_WebRadio.ino.bootloader.bin ^
+  0x8000  build\ESP32S3_WebRadio.ino.partitions.bin ^
+  0xE000  build\boot_app0.bin ^
+  0x10000 build\ESP32S3_WebRadio.ino.bin</code></pre>
+
+    <h3>6.3 方式三：Arduino IDE</h3>
+    <ol>
+      <li>打开 <code>ESP32S3_WebRadio.ino</code>，按第 5 节设置板型参数（PSRAM=OPI、16MB、Custom 分区）。</li>
+      <li>选择端口 → 点击「上传」。</li>
+      <li>若提示分区不匹配，删除 <code>build</code> 缓存后重新编译。</li>
+    </ol>
+
+    <h3>6.4 一键脚本</h3>
+    <p>工程根目录的 <code>Flash.bat</code> 会调用 esptool 写入 merged.bin。<b>注意：不要带参数运行</b>（如 <code>Flash.bat COM3</code> 会触发批处理解析错误），直接双击即可；端口号在脚本内修改。</p>
+
+    <!-- ============ 7 ============ -->
+    <h2 id="s7"><span class="no">07</span>操作与配网</h2>
+    <h3>7.1 日常操作</h3>
+    <ul>
+      <li><b>开机</b>：自动连 WiFi 并播放上次的电台，屏幕显示「连接 → 播放」。</li>
+      <li><b>调音量</b>：直接旋转编码器，底部音量条实时变化，掉电记忆。</li>
+      <li><b>选台</b>：短按进入列表 → 旋转选择（快转加速）→ 短按确认；长按取消。</li>
+      <li><b>换分组</b>：在播放界面长按，循环切换 港澳台 / 国内 / 国际。</li>
+    </ul>
+
+    <h3>7.2 网页配网</h3>
+    <ol>
+      <li>设备连不上已知 WiFi 时，自动开热点 <code>WebRadio-XXXX</code>（无密码）。</li>
+      <li>手机连接该热点，浏览器打开 <code>http://192.168.4.1</code>。</li>
+      <li>填写 SSID 与密码提交，设备保存到 NVS（最多 6 组）并重启联网。</li>
+    </ol>
+
+    <!-- ============ 8 ============ -->
+    <h2 id="s8"><span class="no">08</span>交付物清单</h2>
+    <table>
+      <thead><tr><th>交付物</th><th>路径</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>固件源码</td><td><a class="filelink" href="./ESP32S3_WebRadio.ino">ESP32S3_WebRadio.ino</a></td><td>单文件工程，含 1635 个电台与全部逻辑</td></tr>
+        <tr><td>分区表</td><td><a class="filelink" href="./partitions.csv">partitions.csv</a></td><td>10MB 应用分区，必须与源码同目录</td></tr>
+        <tr><td>应用固件</td><td><a class="filelink" href="./build/ESP32S3_WebRadio.ino.bin">build/ESP32S3_WebRadio.ino.bin</a></td><td>SHA256 1831B7DF…AC4B4E9</td></tr>
+        <tr><td>整片镜像</td><td><a class="filelink" href="./build/ESP32S3_WebRadio.ino.merged.bin">build/ESP32S3_WebRadio.ino.merged.bin</a></td><td>从 0x0 一次写入，SHA256 A97CA59D…474F2221</td></tr>
+        <tr><td>接线图</td><td><a class="filelink" href="./接线圈.html">接线圈.html</a></td><td>21 根线逐线编号 + 3D 效果，小白可直接照接</td></tr>
+        <tr><td>配网页面</td><td><a class="filelink" href="./配网页面.html">配网页面.html</a></td><td>配网页 UI 参考（设备内已内置同款页面）</td></tr>
+        <tr><td>一键烧录</td><td><a class="filelink" href="./Flash.bat">Flash.bat</a></td><td>双击写 merged.bin（端口号在脚本内改）</td></tr>
+        <tr><td>验收脚本</td><td><a class="filelink" href="./验收测试.ps1">验收测试.ps1</a></td><td>烧录后自动验收（固件哈希 / 芯片 / 启动日志 / 人工清单），输出 Markdown 报告</td></tr>
+        <tr><td>验收报告模板</td><td><a class="filelink" href="./验收报告模板.md">验收报告模板.md</a></td><td>手动填写用：基本信息、交付物核对、自动/人工项勾选、缺陷与结论</td></tr>
+        <tr><td>本交底书</td><td><a class="filelink" href="./技术交底书.html">技术交底书.html</a></td><td>可直接浏览器打开 / 打印为 A4 PDF</td></tr>
+      </tbody>
+    </table>
+
+    <!-- ============ 9 ============ -->
+    <h2 id="s9"><span class="no">09</span>验收自检</h2>
+    <table>
+      <thead><tr><th>#</th><th>检查项</th><th>通过标准</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>背光与画面</td><td>上电 1 秒内亮屏，无花屏、无偏移、无上下颠倒</td></tr>
+        <tr><td>2</td><td>配色</td><td>纯黑底、白字、灰辅助信息；不出现紫/蓝偏色</td></tr>
+        <tr><td>3</td><td>联网</td><td>顶部 dB 在 -30 ~ -75 之间，时间自动校准</td></tr>
+        <tr><td>4</td><td>音频</td><td>选定电台 3 秒内出声，音量旋钮可调，无爆音</td></tr>
+        <tr><td>5</td><td>选台</td><td>短按进列表、旋转流畅、短按确认、长按取消</td></tr>
+        <tr><td>6</td><td>分组</td><td>播放界面长按可在三组之间循环</td></tr>
+        <tr><td>7</td><td>繁体</td><td>港澳台组台名以繁体正确显示，不出现方块</td></tr>
+        <tr><td>8</td><td>记忆</td><td>断电重启后 WiFi、音量、上次电台均保留</td></tr>
+      </tbody>
+    </table>
+
+    <!-- ============ 10 ============ -->
+    <h2 id="s10"><span class="no">10</span>常见问题</h2>
+    <table>
+      <thead><tr><th>现象</th><th>原因</th><th>处理</th></tr></thead>
+      <tbody>
+        <tr><td>花屏 / 画面错位</td><td>屏幕偏移参数不对</td><td>确认 <code>panel 76×284 / offset 82,18 / rotation 1</code></td></tr>
+        <tr><td>整屏反色（白底黑字）</td><td>面板 invert 设置反了</td><td>把 <code>c.invert</code> 改为 false</td></tr>
+        <tr><td>声音很小</td><td>功放 Vin 接了 3V3 或 GAIN 接错</td><td>Vin 必须 5V；GAIN 悬空=9dB</td></tr>
+        <tr><td>无声音但显示正常</td><td>SD 未拉高 / 喇叭未接功放</td><td>SD 接 3V3，喇叭接功放端子</td></tr>
+        <tr><td>台名显示方块</td><td>字体不含该字（繁体组）</td><td>确认该组走 <code>efontTW</code>，或把台名改为简体</td></tr>
+        <tr><td>播放中卡顿</td><td>UI 重绘抢占音频循环</td><td>保持整屏 1 帧/秒；选台时先 <code>stopSong()</code></td></tr>
+        <tr><td>编译报分区超限</td><td>用了默认 3MB 分区</td><td>Partition Scheme 选 Custom，并保留 <code>partitions.csv</code></td></tr>
+        <tr><td>烧录后仍旧界面</td><td>写的是旧 merged.bin</td><td>重新执行合并命令生成 merged.bin 再刷</td></tr>
+        <tr><td><code>Flash.bat COM3</code> 报错</td><td>批处理参数解析问题</td><td>直接双击运行，或改用 6.1 的 esptool 命令</td></tr>
+      </tbody>
+    </table>
+
+    <div class="foot">
+      <span>ESP32-S3 网络收音机 · 技术交底书 v1.0</span>
+      <span>开发者：杨东风　|　生成日期：2026-11-30</span>
+    </div>
+
+  </main>
+</div>
+</body>
+</html>
