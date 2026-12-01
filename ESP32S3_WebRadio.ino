@@ -24,6 +24,7 @@
 #include <WebServer.h>
 #include <DNSServer.h>
 #include <Preferences.h>
+#include <LittleFS.h>
 #include <time.h>
 #define LGFX_USE_V1
 #include <LovyanGFX.hpp>
@@ -173,12 +174,36 @@ static int      g_n  = 0;
  * 否则 url 会一路串到下一个台名，connecttohost 必然失败。 */
 static char* g_buf = nullptr;
 
+/* 自定义电台：每行 "名称\t分组\tURL"，存放在 LittleFS 的 userdata 分区 */
+static String g_userSta;
+#define USER_STA_PATH   "/stations.csv"
+#define MAX_USER        1000
+#define MAX_USER_BYTES  120000
+
+/* 常驻 Web 服务：正常播放时提供电台管理页，配网时提供配网页 */
+static WebServer g_srv(80);
+static DNSServer g_dns;
+static bool      g_portalMode = false;
+
 static void parseStations() {
-  size_t len = strlen(STATION_DATA);
+  size_t blen = strlen(STATION_DATA);
+  size_t ulen = g_userSta.length();
+  size_t len  = blen + (ulen ? ulen + 1 : 0);
+
+  if (g_buf) { free(g_buf); g_buf = nullptr; }
+  if (g_st)  { free(g_st);  g_st  = nullptr; }
+
   g_buf = (char*)ps_malloc(len + 1);
   if (!g_buf) g_buf = (char*)malloc(len + 1);
   if (!g_buf) { g_n = 0; return; }
-  memcpy(g_buf, STATION_DATA, len + 1);
+
+  size_t off = 0;
+  if (ulen) {                        /* 自定义台置顶，排在所有内置台之前 */
+    memcpy(g_buf, g_userSta.c_str(), ulen);
+    off = ulen;
+    g_buf[off++] = '\n';
+  }
+  memcpy(g_buf + off, STATION_DATA, blen + 1);
 
   /* 第一遍：按行断开，统计数量 */
   int n = 0;
@@ -706,6 +731,245 @@ static String portalPage() {
   return h;
 }
 
+/* ---------------- 自定义电台：NVS 持久化 + 网页管理 ---------------- */
+
+static void loadUserStations() {
+  g_userSta = "";
+  File f = LittleFS.open(USER_STA_PATH, "r");
+  if (!f) return;
+  size_t n = f.size();
+  if (n > 0 && n <= MAX_USER_BYTES) {
+    char* t = (char*)malloc(n + 1);
+    if (t) {
+      size_t rd = f.readBytes(t, n);
+      t[rd] = '\0';
+      g_userSta = t;
+      free(t);
+    }
+  }
+  f.close();
+  g_userSta.replace("\r", "");
+}
+
+static void saveUserStations() {
+  File f = LittleFS.open(USER_STA_PATH, "w");
+  if (!f) return;
+  f.write((const uint8_t*)g_userSta.c_str(), g_userSta.length());
+  f.close();
+}
+
+static int userCount() {
+  int n = 0, s = 0;
+  while (s < (int)g_userSta.length()) {
+    int e = g_userSta.indexOf('\n', s);
+    if (e < 0) e = g_userSta.length();
+    if (e > s) n++;
+    if (e >= (int)g_userSta.length()) break;
+    s = e + 1;
+  }
+  return n;
+}
+
+/* 重建电台表：尽量保持当前播放的台（按 URL 匹配），失败则回到第一个 */
+static void reloadStations() {
+  String keepUrl;
+  if (g_n > 0 && g_cur >= 0 && g_cur < g_n) keepUrl = g_st[g_cur].url;
+
+  parseStations();
+
+  g_cur = 0;
+  if (keepUrl.length()) {
+    for (int i = 0; i < g_n; ++i) {
+      if (keepUrl == g_st[i].url) { g_cur = i; break; }
+    }
+  }
+  if (g_sel >= g_n) g_sel = 0;
+  g_mode = MODE_NORMAL;
+  prefs.putInt("ch", g_cur);
+  renderAll(true);
+}
+
+/* 网页：电台管理（正常播放时访问 http://设备IP/） */
+static String userPage() {
+  String h = F("<!DOCTYPE html><html><head><meta charset='utf-8'>"
+    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+    "<title>电台管理</title><style>"
+    "body{font-family:-apple-system,'PingFang SC',sans-serif;margin:0;background:#f2f3f5;color:#1b1b1f}"
+    ".w{max-width:720px;margin:0 auto;padding:20px 14px 40px}"
+    "h1{font-size:20px;margin:8px 0 4px}.sub{color:#787a83;font-size:13px;margin-bottom:16px}"
+    ".c{background:#fff;border-radius:12px;padding:16px;margin-bottom:14px;box-shadow:0 1px 8px rgba(0,0,0,.06)}"
+    "h2{font-size:14px;margin:0 0 10px;color:#4a4b55}"
+    "label{display:block;font-size:13px;color:#4a4b55;margin:10px 0 5px}"
+    "input,textarea{width:100%;box-sizing:border-box;padding:11px 12px;font-size:15px;"
+    "border:1px solid #dcdee3;border-radius:9px;outline:none;font-family:inherit}"
+    "input:focus,textarea:focus{border-color:#2a6fd6}"
+    "textarea{min-height:96px;resize:vertical}"
+    "button{width:100%;margin-top:14px;padding:12px;font-size:15px;border:0;border-radius:9px;"
+    "background:#1b1b1f;color:#fff;font-weight:600}"
+    "table{width:100%;border-collapse:collapse;font-size:13px}"
+    "th,td{padding:9px 6px;border-bottom:1px solid #eef0f3;text-align:left;word-break:break-all}"
+    "th{color:#787a83;font-weight:500}a{color:#c0392b;text-decoration:none;white-space:nowrap}"
+    ".empty{color:#9a9ca4;font-size:13px;padding:14px 0}"
+    "</style></head><body><div class='w'>");
+
+  h += F("<h1>电台管理</h1><div class='sub'>内置 ");
+  h += String(g_n - userCount());
+  h += F(" 个电台 + 自定义 ");
+  h += String(userCount());
+  h += F(" 个（自定义台置顶显示，保存后立即生效）</div>");
+
+  /* 已添加的自定义台 */
+  h += F("<div class='c'><h2>自定义电台</h2>");
+  if (userCount() == 0) {
+    h += F("<div class='empty'>还没有自定义电台</div>");
+  } else {
+    h += F("<table><tr><th>台名</th><th>分组</th><th style='width:44px'></th></tr>");
+    int id = 0, s = 0;
+    while (s < (int)g_userSta.length()) {
+      int e = g_userSta.indexOf('\n', s);
+      if (e < 0) e = g_userSta.length();
+      if (e > s) {
+        String line = g_userSta.substring(s, e);
+        int t1 = line.indexOf('\t');
+        int t2 = line.indexOf('\t', t1 + 1);
+        String nm = (t1 > 0) ? line.substring(0, t1) : line;
+        String gp = (t1 > 0 && t2 > 0) ? line.substring(t1 + 1, t2) : String("自定义");
+        h += F("<tr><td>");
+        h += htmlEsc(nm);
+        h += F("</td><td>");
+        h += htmlEsc(gp);
+        h += F("</td><td><a href='/del?id=");
+        h += String(id);
+        h += F("' onclick=\"return confirm('删除这个电台？')\">删除</a></td></tr>");
+        id++;
+      }
+      if (e >= (int)g_userSta.length()) break;
+      s = e + 1;
+    }
+    h += F("</table>");
+  }
+  h += F("</div>");
+
+  /* 新增单个电台 */
+  h += F("<div class='c'><h2>添加电台</h2>"
+    "<form method='post' action='/add'>"
+    "<label>台名</label><input name='name' required maxlength='40' placeholder='例如：深圳飞扬971'>"
+    "<label>分组（留空则归入「自定义」）</label>"
+    "<input name='group' maxlength='12' placeholder='自定义'>"
+    "<label>流地址（http/https，mp3/aac/m3u8）</label>"
+    "<input name='url' required maxlength='200' placeholder='http://example.com/stream.mp3'>"
+    "<button type='submit'>添加并立即生效</button></form></div>");
+
+  /* 批量导入（yoradio 式整表提交） */
+  h += F("<div class='c'><h2>批量导入</h2>"
+    "<form method='post' action='/bulk'>"
+    "<label>每行一个，格式：台名 + Tab + 分组 + Tab + 地址</label>"
+    "<textarea name='list' placeholder='深圳飞扬971&#9;自定义&#9;http://example.com/a.mp3'></textarea>"
+    "<button type='submit'>用下面内容替换全部自定义台</button></form></div>");
+
+  h += F("</div></body></html>");
+  return h;
+}
+
+static void registerRoutes(bool portal) {
+  if (portal) {
+    g_srv.on("/", HTTP_GET, []() {
+      g_srv.send(200, "text/html; charset=utf-8", portalPage());
+    });
+    g_srv.on("/save", HTTP_POST, []() {
+      String ssid = g_srv.arg("ssid");
+      String pass = g_srv.arg("pass");
+      if (ssid.length() == 0) {
+        g_srv.send(400, "text/plain; charset=utf-8", "SSID is required");
+        return;
+      }
+      saveNetwork(ssid, pass);
+      g_srv.send(200, "text/html; charset=utf-8",
+        "<meta charset='utf-8'><div style='font-family:sans-serif;padding:44px;text-align:center'>"
+        "<h2>Saved</h2><p style='color:#6b6c75'>Rebooting, please wait...</p></div>");
+      delay(1500);
+      ESP.restart();
+    });
+    g_srv.onNotFound([]() {
+      g_srv.sendHeader("Location", "http://192.168.4.1/", true);
+      g_srv.send(302, "text/plain", "");
+    });
+    return;
+  }
+
+  g_srv.on("/", HTTP_GET, []() {
+    g_srv.send(200, "text/html; charset=utf-8", userPage());
+  });
+
+  g_srv.on("/add", HTTP_POST, []() {
+    String nm = g_srv.arg("name");  nm.trim();
+    String gp = g_srv.arg("group"); gp.trim();
+    String u  = g_srv.arg("url");   u.trim();
+    if (nm.length() && u.length()) {
+      if (gp.length() == 0) gp = "自定义";
+      String line = nm + "\t" + gp + "\t" + u;
+      if (userCount() < MAX_USER &&
+          g_userSta.length() + line.length() + 2 <= MAX_USER_BYTES) {
+        if (g_userSta.length()) g_userSta += "\n";
+        g_userSta += line;
+        saveUserStations();
+        reloadStations();
+      }
+    }
+    g_srv.sendHeader("Location", "/", true);
+    g_srv.send(302, "text/plain", "");
+  });
+
+  g_srv.on("/del", HTTP_GET, []() {
+    int id = g_srv.arg("id").toInt();
+    String out;
+    int idx = 0, s = 0;
+    while (s < (int)g_userSta.length()) {
+      int e = g_userSta.indexOf('\n', s);
+      if (e < 0) e = g_userSta.length();
+      if (e > s) {
+        if (idx != id) {
+          if (out.length()) out += "\n";
+          out += g_userSta.substring(s, e);
+        }
+        idx++;
+      }
+      if (e >= (int)g_userSta.length()) break;
+      s = e + 1;
+    }
+    g_userSta = out;
+    saveUserStations();
+    reloadStations();
+    g_srv.sendHeader("Location", "/", true);
+    g_srv.send(302, "text/plain", "");
+  });
+
+  g_srv.on("/bulk", HTTP_POST, []() {
+    String t = g_srv.arg("list");
+    t.replace("\r", "");
+    while (t.endsWith("\n")) t.remove(t.length() - 1);
+    if (t.length() > MAX_USER_BYTES) t = t.substring(0, MAX_USER_BYTES);
+    /* 最多保留 MAX_USER 行 */
+    int cnt = 0, pos = -1;
+    while (true) {
+      int e = t.indexOf('\n', pos + 1);
+      if (e < 0) break;
+      if (++cnt >= MAX_USER) { t = t.substring(0, e); break; }
+      pos = e;
+    }
+    g_userSta = t;
+    saveUserStations();
+    reloadStations();
+    g_srv.sendHeader("Location", "/", true);
+    g_srv.send(302, "text/plain", "");
+  });
+
+  g_srv.onNotFound([]() {
+    g_srv.sendHeader("Location", "/", true);
+    g_srv.send(302, "text/plain", "");
+  });
+}
+
 static void startConfigPortal() {
   WiFi.disconnect(true);
   WiFi.mode(WIFI_AP);
@@ -719,37 +983,16 @@ static void startConfigPortal() {
   tftBoot(tip);
   Serial.printf("[portal] ssid=%s  http://192.168.4.1\n", apName);
 
-  DNSServer dns;
-  dns.start(53, "*", WiFi.softAPIP());
+  g_portalMode = true;
+  g_dns.start(53, "*", WiFi.softAPIP());
 
-  WebServer srv(80);
-  srv.on("/", HTTP_GET, [&srv]() {
-    srv.send(200, "text/html; charset=utf-8", portalPage());
-  });
-  srv.on("/save", HTTP_POST, [&srv]() {
-    String ssid = srv.arg("ssid");
-    String pass = srv.arg("pass");
-    if (ssid.length() == 0) {
-      srv.send(400, "text/plain; charset=utf-8", "SSID is required");
-      return;
-    }
-    saveNetwork(ssid, pass);
-    srv.send(200, "text/html; charset=utf-8",
-      "<meta charset='utf-8'><div style='font-family:sans-serif;padding:44px;text-align:center'>"
-      "<h2>Saved</h2><p style='color:#6b6c75'>Rebooting, please wait...</p></div>");
-    delay(1500);
-    ESP.restart();
-  });
-  srv.onNotFound([&srv]() {
-    srv.sendHeader("Location", "http://192.168.4.1/", true);
-    srv.send(302, "text/plain", "");
-  });
-  srv.begin();
+  registerRoutes(true);
+  g_srv.begin();
 
   uint32_t t0 = millis();
   while (millis() - t0 < 10UL * 60UL * 1000UL) {   // 10 分钟无人配网则重启
-    dns.processNextRequest();
-    srv.handleClient();
+    g_dns.processNextRequest();
+    g_srv.handleClient();
     delay(2);
   }
   ESP.restart();
@@ -773,8 +1016,11 @@ void setup() {
   tftBoot("Loading stations...");
 #endif
 
+  if (!LittleFS.begin(true, "/littlefs", 10, "userdata"))
+    Serial.println("[fs] LittleFS mount failed");
+  loadUserStations();
   parseStations();
-  Serial.printf("stations: %d\n", g_n);
+  Serial.printf("stations: %d (custom %d)\n", g_n, userCount());
 
   prefs.begin("radio", false);
   g_vol = prefs.getInt("vol2", 21);   // 换新键名，避免沿用旧固件存的低音量
@@ -799,6 +1045,11 @@ void setup() {
     startConfigPortal();          /* 内部是死循环，保存后自动重启 */
   }
 
+  /* 正常模式：启动常驻 Web 服务，浏览器访问设备 IP 即可增删电台 */
+  registerRoutes(false);
+  g_srv.begin();
+  Serial.printf("[web] http://%s/\n", WiFi.localIP().toString().c_str());
+
   /* https 流需要正确时间，先对时（失败也不影响 http 电台） */
   configTime(8 * 3600, 0, "ntp.aliyun.com", "pool.ntp.org");
 
@@ -807,6 +1058,7 @@ void setup() {
 
 void loop() {
   audio.loop();
+  g_srv.handleClient();          /* 电台管理页：不影响音频播放 */
 
   /* --- 整屏 1fps 刷新 --- */
   static uint32_t fullAt = 0;

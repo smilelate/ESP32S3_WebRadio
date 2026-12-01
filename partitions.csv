@@ -1,5 +1,8 @@
-# ESP32-S3 N16R8 自定义分区：APP 10MB（含简体+繁体两套中文字库）
+# ESP32-S3 N16R8 自定义分区
+#   factory  10MB  APP（含简体+繁体两套中文字库）
+#   userdata  1MB  LittleFS，存放用户自定义电台（上限 1000 条）
 # Name,     Type, SubType, Offset,   Size,     Flags
 nvs,        data, nvs,     0x9000,   0x5000,
 otadata,    data, ota,     0xe000,   0x2000,
 factory,    app,  factory, 0x10000,  0xA00000,
+userdata,   data, spiffs,  0xA10000, 0x100000,

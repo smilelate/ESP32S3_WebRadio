@@ -294,7 +294,7 @@
         <tr><td>显示库</td><td>LovyanGFX <b>1.3.1</b></td></tr>
         <tr><td>其他</td><td>WiFi / WebServer / DNSServer / Preferences / time（核心自带）</td></tr>
         <tr><td>FQBN</td><td><code>esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,PartitionScheme=custom,CDCOnBoot=cdc</code></td></tr>
-        <tr><td>分区</td><td><code>partitions.csv</code>：nvs 0x9000/0x5000，otadata 0xE000/0x2000，factory <b>0x10000 / 0xA00000（10MB）</b></td></tr>
+        <tr><td>分区</td><td><code>partitions.csv</code>：nvs 0x9000/0x5000，otadata 0xE000/0x2000，factory <b>0x10000 / 0xA00000（10MB）</b>，userdata 0xA10000/0x100000（1MB LittleFS，存自定义电台）</td></tr>
       </tbody>
     </table>
     <div class="warn">固件同时打包简体与繁体两套中文字库，体积约 5.07MB，超出默认 3MB 应用分区，因此必须使用工程目录里的 <b>自定义分区</b>。在 Arduino IDE 中「工具 → Partition Scheme」要选 <b>Custom</b>，并在草图目录保留 <code>partitions.csv</code>。</div>
